@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Song Counter — Digit Rules</title>
+  <style>
+    :root{
+      --bg:#0f172a; --panel:#111827; --border:#334155; --text:#e5e7eb;
+      --accent:#22d3ee; --muted:#9ca3af; --dup:#fde68a; --dupText:#1f2937;
+      --ok:#10b981; --warn:#f59e0b;
+    }
+    *{box-sizing:border-box}
+    body{font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial;
+         background:var(--bg); color:var(--text); margin:0}
+    header{background:#1e293b;padding:16px;border-bottom:1px solid var(--border)}
+    h1{margin:0;font-size:22px}
+    main{max-width:980px;margin:20px auto;padding:0 16px}
+    section{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:18px}
+    textarea{width:100%;min-height:140px;background:#0b1220;color:var(--text);
+             border:1px solid var(--border);border-radius:10px;padding:10px;font-family:inherit}
+    .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+    .btn{background:var(--accent);border:none;color:#082f49;font-weight:700;padding:10px 14px;border-radius:10px;cursor:pointer;transition:transform .05s ease, filter .2s}
+    .btn.secondary{background:#94a3b8;color:#111827}
+    .btn.ghost{background:transparent;border:1px solid var(--border);color:var(--text)}
+    .btn.help{background:transparent;border:1px dashed var(--border); color:var(--muted)}
+    .btn:disabled{opacity:.5;cursor:not-allowed}
+    .btn.saving{background:var(--ok) !important; color:#052e27 !important; filter:brightness(1.1)}
+    input[type="text"]{background:#0b1220;color:var(--text);border:1px solid var(--border);border-radius:10px;padding:10px 12px;min-width:220px}
+    label{font-size:14px;color:var(--muted)}
+    table{width:100%;border-collapse:collapse;margin-top:10px}
+    th,td{padding:8px 6px;border-bottom:1px solid var(--border);text-align:left}
+    th{position:sticky;top:0;background:#0b1220;z-index:1}
+    td.right,th.right{text-align:right}
+    .mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+    .dup{background:var(--dup); color:var(--dupText)}
+    .muted{color:var(--muted);font-size:12px}
+    details{margin-top:8px}
+    summary{cursor:pointer}
+    .toast{
+      position:fixed; left:50%; bottom:18px; transform:translateX(-50%);
+      background:#0b1220; border:1px solid var(--border); color:var(--text);
+      padding:10px 14px; border-radius:10px; box-shadow:0 10px 30px rgba(0,0,0,.35);
+      opacity:0; pointer-events:none; transition:opacity .25s, transform .25s;
+      max-width:90vw; font-size:14px;
+    }
+    .toast.show{ opacity:1; pointer-events:auto; transform:translateX(-50%) translateY(0) }
+    .overlay{ position:fixed; inset:0; background:rgba(0,0,0,.5); display:none; align-items:center; justify-content:center; padding:20px; }
+    .overlay.show{ display:flex }
+    .modal{ background:#0b1220; border:1px solid var(--border); border-radius:12px; max-width:640px; width:100%; padding:16px }
+    .modal h3{ margin-top:0 }
+    .modal .footer{ display:flex; gap:8px; justify-content:flex-end; margin-top:12px }
+    .kbd{ font-family:ui-monospace,monospace; background:#111827; border:1px solid var(--border); padding:2px 6px; border-radius:6px }
+    .small{ font-size:12px; color:var(--muted) }
+    .pill{ display:inline-block; padding:2px 8px; border:1px solid var(--border); border-radius:999px; margin-left:6px; font-size:12px; color:var(--muted) }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Song Counter</h1>
+    <p class="muted">
+      Headers ignored • Case-insensitive • Tidies titles • Strips after first dash
+      <span class="pill">Digit rules configurable</span>
+    </p>
+  </header>
+  <main>
+    <section>
+      <h2>1) Load Data</h2>
+      <input type="file" id="fileInput" accept=".txt" />
+      <div class="row" style="margin-top:8px">
+        <button id="pasteAnalyzeBtn" class="btn ghost">Paste & Analyze</button>
+        <span id="pasteMsg" class="muted"></span>
+      </div>
+      <p style="margin:10px 0 6px">or paste below:</p>
+      <textarea id="rawInput" placeholder="Paste your list here..."></textarea>
+      <div style="margin-top:10px" class="row">
+        <button id="analyzeBtn" class="btn">Analyze</button>
+        <button id="exportCsvBtn" class="btn secondary" disabled>Export CSV</button>
+        <button id="exportTxtBtn" class="btn secondary" disabled>Export TXT</button>
+        <button id="whereBtn" class="btn help">Where did my file go?</button>
+        <span class="muted" id="statusMsg"></span>
+      </div>
+      <details open>
+        <summary>Digit rules</summary>
+        <div class="row" style="margin-top:8px">
+          <label><input type="checkbox" id="keepYears" /> Keep 4-digit years (1900–2099)</label>
+          <label><input type="checkbox" id="keepTrailingNum" /> Keep titles with a trailing number token (e.g., “Song 2”, “Part 2”)</label>
+        </div>
+        <div class="small">These rules only affect the <em>digit confirmation</em>. Headers and obvious non-song lines are still ignored automatically.</div>
+      </details>
+      <details>
+        <summary>Diagnostics</summary>
+        <div class="muted">Detected newline/separator counts (helps debug paste issues):</div>
+        <pre class="mono" id="diag"></pre>
+      </details>
+    </section>
+
+    <section>
+      <h2>2) Results</h2>
+      <p>Total lines: <span id="statTotal">0</span> | Ignored: <span id="statIgnored">0</span> | Counted songs: <span id="statCounted">0</span></p>
+      <div class="row" style="margin:8px 0">
+        <input type="text" id="filterInput" placeholder="Filter songs…" />
+        <label><input type="checkbox" id="onlyDupes" /> Show duplicates only</label>
+        <span class="muted">Rows with count &gt; 1 are highlighted.</span>
+      </div>
+      <table>
+        <thead>
+          <tr><th class="right">#</th><th>Song</th><th class="right">Count</th></tr>
+        </thead>
+        <tbody id="resultBody"></tbody>
+      </table>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <div id="helpOverlay" class="overlay" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+    <div class="modal">
+      <h3 id="helpTitle">Where did my file go?</h3>
+      <div id="helpBody"></div>
+      <div class="footer">
+        <button id="openDownloadsBtn" class="btn secondary">Open Downloads</button>
+        <button id="closeHelpBtn" class="btn">Close</button>
+      </div>
+      <div class="small">Tip: enable “Ask where to save each file” to always pick a folder.</div>
+    </div>
+  </div>
+
+  <script>
+    const els = {
+      file: document.getElementById('fileInput'),
+      raw: document.getElementById('rawInput'),
+      pasteAnalyzeBtn: document.getElementById('pasteAnalyzeBtn'),
+      pasteMsg: document.getElementById('pasteMsg'),
+      analyzeBtn: document.getElementById('analyzeBtn'),
+      resultBody: document.getElementById('resultBody'),
+      statTotal: document.getElementById('statTotal'),
+      statIgnored: document.getElementById('statIgnored'),
+      statCounted: document.getElementById('statCounted'),
+      exportCsvBtn: document.getElementById('exportCsvBtn'),
+      exportTxtBtn: document.getElementById('exportTxtBtn'),
+      whereBtn: document.getElementById('whereBtn'),
+      statusMsg: document.getElementById('statusMsg'),
+      diag: document.getElementById('diag'),
+      filterInput: document.getElementById('filterInput'),
+      onlyDupes: document.getElementById('onlyDupes'),
+      toast: document.getElementById('toast'),
+      helpOverlay: document.getElementById('helpOverlay'),
+      helpBody: document.getElementById('helpBody'),
+      openDownloadsBtn: document.getElementById('openDownloadsBtn'),
+      closeHelpBtn: document.getElementById('closeHelpBtn'),
+      keepYears: document.getElementById('keepYears'),
+      keepTrailingNum: document.getElementById('keepTrailingNum')
+    };
+    let lastResults = [];
+    let lastDigitKeepCount = 0;
+
+    // Persist settings
+    function loadSettings(){
+      try{
+        const s = JSON.parse(localStorage.getItem('digitRules')||'{}');
+        els.keepYears.checked = !!s.keepYears;
+        els.keepTrailingNum.checked = !!s.keepTrailingNum;
+      }catch(_){}}
+    function saveSettings(){
+      localStorage.setItem('digitRules', JSON.stringify({
+        keepYears: els.keepYears.checked,
+        keepTrailingNum: els.keepTrailingNum.checked
+      }));
+    }
+    ['keepYears','keepTrailingNum'].forEach(k=> els[k].addEventListener('change', saveSettings));
+    loadSettings();
+
+    function showToast(msg){
+      els.toast.textContent = msg;
+      els.toast.classList.add('show');
+      setTimeout(()=> els.toast.classList.remove('show'), 2800);
+    }
+    function readFile(file){
+      return new Promise((resolve,reject)=>{
+        const r=new FileReader();
+        r.onload=()=>resolve(r.result);
+        r.onerror=reject;
+        r.readAsText(file);
+      });
+    }
+    els.file.addEventListener('change',async e=>{
+      const f=e.target.files[0]; if(!f)return;
+      els.raw.value=await readFile(f);
+      analyze();
+    });
+    function stripWeirdSpaces(s){ return s.replace(/^\uFEFF/, '').replace(/[\u200B-\u200D\u2060]/g,'').replace(/\u00A0/g,' '); }
+    function isTrulyEmpty(s){ return stripWeirdSpaces(s).trim().length === 0; }
+    function baseIgnore(line){
+      const s = stripWeirdSpaces(line).trim();
+      if(isTrulyEmpty(line)) return true;
+      if(s.startsWith("SHOW ")) return true;
+      if(s.includes("LOGGED IN MASTER LIST")) return true;
+      if(s.includes("SONGS -")) return true;
+      if(s.includes("GROUP")) return true;
+      if(s==="—" || s==="———") return true;
+      return false;
+    }
+    function cleanSong(s){
+      let t = stripWeirdSpaces(s).trim();
+      t = t.replace(/\s*[-–—]\s*.*$/, '');
+      t = t.replace(/\([^)]*\)/g, ' ').replace(/\[[^\]]*\]/g, ' ');
+      t = t.replace(/\b(DEBUT|LIVE|ACOUSTIC|NEW|REMIX|MIX|VERSION|EDIT|RADIO EDIT|SINGLE EDIT|FEAT\.?|FEATURING)\b/gi, ' ');
+      t = t.replace(/\s{2,}/g,' ').trim();
+      return t;
+    }
+    function countSeps(txt){
+      return {
+        '\\n': (txt.match(/\n/g)||[]).length,
+        '\\r': (txt.match(/\r(?!\n)/g)||[]).length,
+        'CRLF': (txt.match(/\r\n/g)||[]).length,
+        '\\u2028': (txt.match(/\u2028/g)||[]).length,
+        '\\u2029': (txt.match(/\u2029/g)||[]).length,
+        'VT(\\u000B)': (txt.match(/\u000B/g)||[]).length,
+        'NEL(\\u0085)': (txt.match(/\u0085/g)||[]).length
+      };
+    }
+    function splitLines(txt){
+      return txt.split(/\r\n|[\n\r\u2028\u2029\u000B\u0085]/);
+    }
+
+    function isWhitelistedDigitLine(s){
+      // Apply rules only for lines that contain digits
+      if(!/\d/.test(s)) return false;
+      let keep = false;
+      if(els.keepYears.checked){
+        if(/\b(19\d{2}|20\d{2})\b/.test(s)) keep = true;
+      }
+      if(els.keepTrailingNum.checked){
+        // keep if there's a word + a standalone number token (1-99) anywhere
+        if(/\b[A-Za-z][\w’']*\s+\d{1,2}\b/.test(s)) keep = true;
+      }
+      return keep;
+    }
+
+    function previewDigitLines(lines){
+      const candidates = [];
+      let autoKeep = 0;
+      for (const raw of lines){
+        const s = stripWeirdSpaces(raw).trim();
+        if(!s) continue;
+        if(baseIgnore(s)) continue;
+        if(/\d/.test(s)){
+          if(isWhitelistedDigitLine(s)){ autoKeep++; continue; }
+          candidates.push(s);
+        }
+      }
+      lastDigitKeepCount = autoKeep;
+      if(!candidates.length) return { ok:false, none:true };
+      const sample = candidates.slice(0,25).join("\n");
+      const more = candidates.length > 25 ? `\n… and ${candidates.length-25} more.` : "";
+      const note = autoKeep ? `\n(Kept ${autoKeep} digit-lines by your whitelist rules.)\n` : "";
+      const ok = confirm("Ignore the following lines that contain digits?\n" + note + "\nPreview:\n" + sample + more + "\n\nOK = ignore them, Cancel = keep them.");
+      return { ok, none:false };
+    }
+
+    function analyze(){
+      try{
+        const rawText = els.raw.value || "";
+        els.diag.textContent = JSON.stringify(countSeps(rawText), null, 2);
+        const lines = splitLines(rawText);
+
+        const preview = previewDigitLines(lines);
+        const ignoreDigits = preview.none ? false : preview.ok;
+
+        let total=0, ignored=0;
+        const counts=new Map();
+        for(let raw of lines){
+          const s = stripWeirdSpaces(raw).trim();
+          if(baseIgnore(s)){ ignored++; continue; }
+          const hasDigit = /\d/.test(s);
+          if(hasDigit && !isWhitelistedDigitLine(s) && ignoreDigits){ ignored++; continue; }
+          const display = cleanSong(raw);
+          if(!display){ ignored++; continue; }
+          const key = display.toLowerCase();
+          const cur = counts.get(key) || {name:display, count:0};
+          cur.count++;
+          counts.set(key,cur);
+          total++;
+        }
+        lastResults = [...counts.values()].sort((a,b)=> b.count-a.count || a.name.localeCompare(b.name));
+        els.statTotal.textContent=lines.length;
+        els.statIgnored.textContent=ignored;
+        els.statCounted.textContent=total;
+        renderTable();
+        const has = lastResults.length>0;
+        els.exportCsvBtn.disabled = !has;
+        els.exportTxtBtn.disabled = !has;
+        if(has){
+          const msg = ignoreDigits
+            ? `Ignored digit-lines (kept ${lastDigitKeepCount} by whitelist).`
+            : (lastDigitKeepCount ? `Kept ${lastDigitKeepCount} digit-lines by whitelist.` : "Kept digit-lines.");
+          els.statusMsg.textContent = msg;
+        } else {
+          els.statusMsg.textContent = "";
+        }
+      }catch(err){
+        alert("Analyze failed: " + (err && err.message ? err.message : String(err)));
+      }
+    }
+
+    function renderTable(){
+      const q = (els.filterInput.value || "").toLowerCase();
+      const onlyDup = els.onlyDupes.checked;
+      els.resultBody.innerHTML = "";
+      let rank = 0;
+      lastResults.forEach(r=>{
+        if(onlyDup && r.count<=1) return;
+        if(q && !r.name.toLowerCase().includes(q)) return;
+        rank++;
+        const tr = document.createElement('tr');
+        if(r.count>1) tr.classList.add('dup');
+        tr.innerHTML = `<td class="right mono">${rank}</td><td class="mono">${escapeHtml(r.name)}</td><td class="right mono">${r.count}</td>`;
+        els.resultBody.appendChild(tr);
+      });
+    }
+    function escapeHtml(s){ return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
+
+    async function saveFile(filename, content, mime, btn){
+      const blob = new Blob([content], {type: mime});
+      btn.classList.add('saving');
+      const reset = ()=> setTimeout(()=> btn.classList.remove('saving'), 600);
+      if ('showSaveFilePicker' in window) {
+        try{
+          const handle = await window.showSaveFilePicker({
+            suggestedName: filename,
+            types: [{ description: mime==='text/csv' ? 'CSV file' : 'Text file',
+                      accept: { [mime]: ['.csv', '.txt'] } }]
+          });
+          const writable = await handle.createWritable();
+          await writable.write(blob);
+          await writable.close();
+          showToast(`Saved as: ${handle.name}`);
+          reset();
+          return;
+        }catch(err){
+          if (err && err.name !== 'AbortError') console.warn('showSaveFilePicker error, fallback to download', err);
+        }
+      }
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      a.click();
+      setTimeout(()=> URL.revokeObjectURL(a.href), 2000);
+      showToast(`Download started: ${filename}. Check your Downloads folder or browser's save dialog.`);
+      reset();
+    }
+    els.exportCsvBtn.addEventListener('click',()=>{
+      const csv = toCSV(lastResults);
+      saveFile('song_counts.csv', csv, 'text/csv', els.exportCsvBtn);
+    });
+    els.exportTxtBtn.addEventListener('click',()=>{
+      const txt = toTXT(lastResults);
+      saveFile('song_counts.txt', txt, 'text/plain', els.exportTxtBtn);
+    });
+    function toCSV(rows){
+      const header = ["Rank","Song","Count"];
+      const out = [header.join(",")];
+      let rank=0;
+      rows.forEach(r=>{
+        if(els.onlyDupes.checked && r.count<=1) return;
+        if(els.filterInput.value && !r.name.toLowerCase().includes(els.filterInput.value.toLowerCase())) return;
+        rank++;
+        const song = '"' + r.name.replace(/"/g,'""') + '"';
+        out.push([rank, song, r.count].join(","));
+      });
+      return out.join("\n");
+    }
+    function toTXT(rows){
+      const pad = (n)=> String(n).padStart(3," ");
+      const lines = ["#  Song                              Count","--------------------------------------------"];
+      let rank=0;
+      rows.forEach(r=>{
+        if(els.onlyDupes.checked && r.count<=1) return;
+        if(els.filterInput.value && !r.name.toLowerCase().includes(els.filterInput.value.toLowerCase())) return;
+        rank++;
+        const name = r.name;
+        const count = String(r.count).padStart(5," ");
+        lines.push(`${pad(rank)}. ${name}  ${count}`);
+      });
+      return lines.join("\n");
+    }
+
+    function detectBrowser(){
+      const ua = navigator.userAgent;
+      if(/Edg\//.test(ua)) return 'edge';
+      if(/Chrome\//.test(ua) && !/Edg\//.test(ua)) return 'chrome';
+      if(/Firefox\//.test(ua)) return 'firefox';
+      if(/Safari\//.test(ua) && !/Chrome\//.test(ua)) return 'safari';
+      return 'other';
+    }
+    function helpContentFor(browser){
+      switch(browser){
+        case 'chrome':
+          return `Downloads usually go to your <span class="kbd">Downloads</span> folder.<br>
+          <strong>Open Downloads:</strong> <span class="kbd">chrome://downloads</span><br>
+          <strong>Always ask where to save:</strong> Settings → <em>Downloads</em> → toggle “Ask where to save each file”.`;
+        case 'edge':
+          return `Downloads usually go to your <span class="kbd">Downloads</span> folder.<br>
+          <strong>Open Downloads:</strong> <span class="kbd">edge://downloads</span><br>
+          <strong>Always ask where to save:</strong> Settings → <em>Downloads</em> → toggle “Ask me what to do with each download”.`;
+        case 'firefox':
+          return `Downloads usually go to your <span class="kbd">Downloads</span> folder.<br>
+          <strong>Open Downloads:</strong> Menu → <em>Downloads</em> (or press <span class="kbd">Ctrl/Cmd + J</span>).<br>
+          <strong>Always ask where to save:</strong> Settings → <em>General</em> → “Always ask you where to save files.”`;
+        case 'safari':
+          return `On macOS Safari, files go to your <span class="kbd">Downloads</span> folder.<br>
+          <strong>Show Downloads:</strong> Safari → <em>View</em> → Show Downloads (or click the download button in the toolbar).<br>
+          <strong>Ask where to save:</strong> Safari → Settings → <em>General</em> → File download location → “Ask for each download.”<br>
+          On iPhone/iPad, check the Files app → <span class="kbd">On My iPhone/iPad → Downloads</span>.`;
+        default:
+          return `Check your browser’s Downloads list or your system’s <span class="kbd">Downloads</span> folder. Try pressing <span class="kbd">Ctrl/Cmd + J</span> to open recent downloads.`;
+      }
+    }
+    function openDownloads(browser){
+      try{
+        if(browser==='chrome'){ window.open('chrome://downloads'); return; }
+        if(browser==='edge'){ window.open('edge://downloads'); return; }
+        if(browser==='firefox'){ window.open('about:downloads'); return; }
+        showToast('Open your Downloads from the browser menu.');
+      }catch(_){
+        showToast('Could not open Downloads page; use the browser menu.');
+      }
+    }
+    const browser = detectBrowser();
+    els.whereBtn.addEventListener('click', ()=>{
+      els.helpBody.innerHTML = helpContentFor(browser);
+      els.helpOverlay.classList.add('show');
+    });
+    els.closeHelpBtn.addEventListener('click', ()=> els.helpOverlay.classList.remove('show'));
+    els.openDownloadsBtn.addEventListener('click', ()=> openDownloads(browser));
+
+    els.pasteAnalyzeBtn.addEventListener('click', async ()=>{
+      try{
+        const text = await navigator.clipboard.readText();
+        if(text){
+          els.raw.value = text;
+          analyze();
+          els.pasteMsg.textContent = "Pasted from clipboard.";
+          setTimeout(()=> els.pasteMsg.textContent="", 2000);
+        }else{
+          els.pasteMsg.textContent = "Clipboard is empty.";
+          setTimeout(()=> els.pasteMsg.textContent="", 2000);
+        }
+      }catch(_){
+        els.pasteMsg.textContent = "Clipboard blocked by browser. Paste into the box.";
+        setTimeout(()=> els.pasteMsg.textContent="", 3000);
+      }
+    });
+    els.filterInput.addEventListener('input', renderTable);
+    els.onlyDupes.addEventListener('change', renderTable);
+    els.raw.addEventListener('paste', ()=>{ setTimeout(analyze, 0); });
+    els.analyzeBtn.addEventListener('click', analyze);
+  </script>
+</body>
+</html>
